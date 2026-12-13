@@ -2,7 +2,7 @@ module github.com/kc9wwh/symbiont-sso
 
 go 1.26.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/coreos/go-oidc/v3 v3.21.0
@@ -14,7 +14,7 @@ require (
 )
 
 require (
-	github.com/beevik/etree v1.7.0 // indirect
+	github.com/beevik/etree v1.7.1 // indirect
 	github.com/go-jose/go-jose/v3 v3.0.5 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.7 // indirect
 	github.com/jonboulle/clockwork v0.5.0 // indirect
