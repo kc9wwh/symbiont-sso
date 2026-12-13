@@ -7,12 +7,13 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/crewjam/saml"
+	"github.com/jonboulle/clockwork"
 	"github.com/oauth2-proxy/mockoidc"
+	"github.com/russellhaering/goxmldsig"
 
 	"github.com/kc9wwh/symbiont-sso/internal/config"
 	"github.com/kc9wwh/symbiont-sso/internal/idp"
@@ -28,18 +29,14 @@ const (
 	e2eMDMACS      = "https://fleet.example.com/api/v1/fleet/mdm/sso/callback"
 )
 
-// clock is a settable time source shared by the bridge components.
-type clock struct {
-	mu  sync.Mutex
-	off time.Duration
-}
+// clock is a settable time source shared by the bridge components and the
+// test SPs. It wraps clockwork's fake clock so dependencies that take a
+// clockwork.Clock (such as crewjam/saml's ServiceProvider.Clock) see the same
+// time as the bridge.
+type clock struct{ *clockwork.FakeClock }
 
-func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return time.Now().Add(c.off) }
-func (c *clock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.off += d
-}
+func (c *clock) now() time.Time          { return c.Now() }
+func (c *clock) advance(d time.Duration) { c.Advance(d) }
 
 // Test users (groups in the ID token). The harness's SPs mirror the
 // amendment: fleet-admin allows fleet-admins/fleet-maintainers and maps
@@ -115,7 +112,7 @@ func newE2E(t *testing.T, o e2eOpts) *e2e {
 	if o.sessionTTL == 0 {
 		o.sessionTTL = time.Minute
 	}
-	e := &e2e{t: t, oidc: oidctest.Start(t), clk: &clock{}, logs: &syncBuffer{}}
+	e := &e2e{t: t, oidc: oidctest.Start(t), clk: &clock{FakeClock: clockwork.NewFakeClockAt(time.Now())}, logs: &syncBuffer{}}
 	// The handler is installed after the server starts so its URL is known.
 	var h http.Handler
 	e.bridge = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
@@ -187,5 +184,11 @@ func (e *e2e) sp(entityID, acs string) *saml.ServiceProvider {
 		e.t.Fatal(err)
 	}
 	a, _ := url.Parse(acs)
-	return &saml.ServiceProvider{EntityID: entityID, AcsURL: *a, IDPMetadata: md, AuthnNameIDFormat: saml.EmailAddressNameIDFormat}
+	return &saml.ServiceProvider{
+		EntityID: entityID, AcsURL: *a, IDPMetadata: md,
+		AuthnNameIDFormat: saml.EmailAddressNameIDFormat,
+		// Use the harness clock so time checks agree with the IdP's
+		// IssueInstant when tests advance time.
+		Clock: dsig.NewFakeClock(e.clk.FakeClock),
+	}
 }
